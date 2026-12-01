@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+/*
+ * Brand tokens. The palette is lifted straight from the nebula's crimson
+ * preset so the page below the sky is printed in the same inks.
+ */
+@theme {
+  --color-void: #050309;
+  --color-night: #0b0712;
+  --color-haze: #161a38;
+  --color-dusk: #3b1646;
+  --color-wine: #5c0d31;
+  --color-crimson: #c01245;
+  --color-hot: #ff1f5a;
+  --color-ink: #f6e2e8;
+  --color-ink-dim: #b9a4ad;
+  --color-ink-faint: #93808a;
+  --color-line: #2a1d28;
+
+  --font-sans: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --font-arabic: "IBM Plex Sans Arabic", "Bricolage Grotesque Variable", sans-serif;
+}
+
+/* shadcn-style semantic variables, mapped onto the brand. */
+:root {
+  --background: var(--color-void);
+  --foreground: var(--color-ink);
+  --primary: var(--color-hot);
+  --primary-foreground: var(--color-void);
+  --muted: var(--color-night);
+  --muted-foreground: var(--color-ink-dim);
+  --border: var(--color-line);
+  --ring: var(--color-hot);
+  --radius: 0px;
+  color-scheme: dark;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 1.5rem;
+  }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection {
+    background: var(--color-hot);
+    color: var(--color-void);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+  }
+}
+
+/* A printed dot screen: the halftone motif carried below the hero. */
+@utility halftone {
+  background-image: radial-gradient(circle at center, var(--color-wine) 1.1px, transparent 1.6px);
+  background-size: 9px 9px;
+}
+
+@utility halftone-fade {
+  mask-image: linear-gradient(to bottom, black, transparent);
+}
+
+/* Scroll reveal, driven by useReveal(). Off entirely for reduced motion. */
+.reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 0.7s cubic-bezier(0.2, 0.7, 0.2, 1),
+    transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.reveal.is-in {
+  opacity: 1;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
