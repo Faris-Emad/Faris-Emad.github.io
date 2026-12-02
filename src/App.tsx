@@ -23,7 +23,8 @@ export default function App() {
           height="100%"
           listenOn="window"
           alwaysAnimate
-          maxDpr={1.5}
+          maxDpr={1.25}
+          fps={30}
         />
       </div>
 

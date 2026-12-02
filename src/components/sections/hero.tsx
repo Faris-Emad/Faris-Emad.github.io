@@ -41,7 +41,7 @@ export function Hero() {
 
         <div className="flex items-end justify-between gap-10">
           <div className="max-w-3xl">
-            <p className="mb-5 inline-flex items-center gap-2.5 bg-void/75 px-2.5 py-1.5 font-mono text-[11px] tracking-[0.3em] text-ink uppercase backdrop-blur-sm">
+            <p className="mb-5 inline-flex items-center gap-2.5 bg-void/75 px-2.5 py-1.5 font-mono text-[11px] tracking-[0.3em] text-ink uppercase">
               <PixelStar className="text-hot" />
               {site.role}
             </p>
@@ -70,7 +70,7 @@ export function Hero() {
               </a>
               <a
                 href={`mailto:${site.email}`}
-                className="pointer-events-auto inline-flex items-center gap-2 border border-ink/30 bg-void/40 px-5 py-3 font-mono text-[11px] tracking-[0.22em] text-ink uppercase backdrop-blur-sm transition-colors hover:border-hot hover:text-hot"
+                className="pointer-events-auto inline-flex items-center gap-2 border border-ink/30 bg-void/40 px-5 py-3 font-mono text-[11px] tracking-[0.22em] text-ink uppercase transition-colors hover:border-hot hover:text-hot"
               >
                 Email me <ArrowUpRight className="size-3.5" aria-hidden="true" />
               </a>
