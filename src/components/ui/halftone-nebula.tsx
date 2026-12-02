@@ -5,8 +5,10 @@ import * as React from "react"
 /**
  * Halftone Nebula — a pixel-art night sky printed in dots.
  *
- * One full-screen fragment pass. The nebula is domain-warped fbm sampled once
- * per pixel cell, quantised with an ordered Bayer dither, then printed as a
+ * Two fragment passes. The first evaluates the nebula (domain-warped fbm) once
+ * per pixel cell into a small texture, and notes which sparkles can reach each
+ * cell; the second, at full resolution, quantises it with an ordered Bayer
+ * dither and prints it as a
  * halftone: every cell is a flat square of the dim ramp with a round dot of the
  * bright ramp on top, the dot's radius driven by density. Where the gas is thin
  * the dots shrink to a faint mesh; where it is thick they grow past the cell
@@ -181,7 +183,8 @@ void main(){
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`
 
-const FRAG = `#version 300 es
+// Everything both passes share: uniforms, noise, and the gas field itself.
+const SHARED = `#version 300 es
 precision highp float;
 uniform vec2 uRes;
 uniform float uDpr;
@@ -192,10 +195,12 @@ uniform vec2 uLook;
 uniform int uSparkCount;
 uniform vec4 uSpark[${MAX_SPARKS}];
 uniform vec4 uSparkB[${MAX_SPARKS}];
+uniform vec4 uSparkD[${MAX_SPARKS}];
 uniform vec4 uRipple[${MAX_RIPPLES}];
 uniform vec4 uPlanet;
+uniform sampler2D uField;
 ${declare(UNIFORMS)}
-out vec4 frag;
+layout(location = 0) out vec4 frag;
 
 float hash12(vec2 p){
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -280,7 +285,42 @@ vec3 field(vec2 pos, vec2 resCss){
   float tone = fbm(p * 0.45 + vec2(11.0, -3.0) + t * 0.2);
   return vec3(clamp(d, 0.0, 1.0), hz, tone);
 }
+`
 
+/*
+ * Pass 1. The gas only changes once per pixel cell, so it is evaluated once
+ * per cell into a texture a cell wide per texel (~1/36 of the full-res work
+ * at the default 6px grid, far less again on retina screens).
+ */
+const FIELD_FRAG = SHARED + `
+layout(location = 1) out uint fragMask;
+void main(){
+  vec2 resCss = uRes / uDpr;
+  float px = max(uPixel, 1.0);
+  vec2 cell = floor(gl_FragCoord.xy);
+  vec2 cc = (cell + 0.5) * px;
+  frag = vec4(field(cc, resCss), 1.0);
+
+  // Which sparkles can reach this cell at all: their spike lines or glow,
+  // padded by half a cell. The print pass only visits these.
+  float th = uSpikeWidth * 0.5 + 0.25;
+  float h = px * 0.5 + 1.0;
+  uint m = 0u;
+  for (int i = 0; i < ${MAX_SPARKS}; i++) {
+    if (i >= uSparkCount) break;
+    vec4 sd = uSparkD[i];
+    if (sd.w <= 0.0) continue;
+    vec2 ad = abs(cc - sd.xy);
+    bool spike = (ad.y <= th + h && ad.x < sd.z + h) || (ad.x <= th + h && ad.y < sd.z + h);
+    float r = max(sd.w * 8.5, sd.z * 0.22 + th) + px;
+    if (spike || length(ad) <= r + h * 1.5) m |= 1u << uint(i);
+  }
+  fragMask = m;
+}`
+
+/* Pass 2. Prints the halftone at full resolution, reading the gas per cell. */
+const FRAG = SHARED + `
+uniform highp usampler2D uMask;
 void main(){
   vec2 resCss = uRes / uDpr;
   vec2 css = gl_FragCoord.xy / uDpr;
@@ -292,7 +332,7 @@ void main(){
   float dith = bayer4(cell);
 
   // ---- the gas, printed as a halftone ---------------------------------------
-  vec3 g = field(cellC, resCss);
+  vec3 g = texelFetch(uField, ivec2(cell), 0).rgb;
   vec3 hazeCol = mix(uHazeColor, uDuskColor, smoothstep(0.38, 0.62, g.z));
   float dq = clamp(floor(g.x * L + dith) / L, 0.0, 1.0);
   float hq = floor(g.y * 3.0 + dith) / 3.0;
@@ -347,22 +387,27 @@ void main(){
   }
 
   // ---- sparkle stars: chunky core, needle spikes -----------------------------
-  vec2 sh = shift(1.2);
+  // Everything that is the same for every pixel of a star (its growth,
+  // twinkle, flare and parallaxed centre) is worked out once on the CPU and
+  // arrives in uSparkD as (centre.xy, reach, core).
+  float th = uSpikeWidth * 0.5 + 0.25;
+  uint mask = texelFetch(uMask, ivec2(cell), 0).r;
+  if (mask != 0u)
   for (int i = 0; i < ${MAX_SPARKS}; i++) {
     if (i >= uSparkCount) break;
-    vec4 s = uSpark[i];
-    vec4 b = uSparkB[i];
-    float age = uTime - s.w;
-    if (age < 0.0) continue;
-    float grow = smoothstep(0.0, 0.55, age) * (1.0 + 0.3 * exp(-age * 3.0) * sin(age * 13.0));
-    float tw = 0.84 + 0.16 * sin(uTime * uTwinkle * 1.7 + b.y);
-    float flare = 1.0 + b.z * 0.6;
-    float reach = s.z * grow * tw * flare;
-    float core = b.w * grow * flare;
-    vec3 tint = mix(uHotColor, uStarColor, b.x);
-    vec2 c = s.xy + sh;
+    if ((mask & (1u << uint(i))) == 0u) continue;
+    vec4 sd = uSparkD[i];
+    float core = sd.w;
+    if (core <= 0.0) continue;
+    float reach = sd.z;
+    vec2 c = sd.xy;
     vec2 d = css - c;
-    float th = uSpikeWidth * 0.5 + 0.25;
+    // Most pixels are nowhere near a given star: off its two spike lines and
+    // outside its glow, so skip the expensive part for them.
+    vec2 ad = abs(d);
+    bool onSpike = (ad.y <= th && ad.x < reach) || (ad.x <= th && ad.y < reach);
+    if (!onSpike && length(d) > max(core * 8.5, reach * 0.22 + th) + px) continue;
+    vec3 tint = mix(uHotColor, uStarColor, uSparkB[i].x);
     float hx = step(abs(d.y), th) * pow(max(1.0 - abs(d.x) / max(reach, 1.0), 0.0), 1.1);
     float vy = step(abs(d.x), th) * pow(max(1.0 - abs(d.y) / max(reach, 1.0), 0.0), 1.1);
     // A short second pair of spikes, turned 45deg, only on the big ones.
@@ -506,6 +551,8 @@ export type HalftoneNebulaProps = {
   listenOn?: "self" | "window"
   /** Keep animating even when the OS asks for reduced motion. */
   alwaysAnimate?: boolean
+  /** Frame-rate cap. The gas drifts slowly, so 30 looks the same at half the cost. */
+  fps?: number
   /** Device-pixel-ratio cap. The shader is per-pixel, so 2 is plenty. */
   maxDpr?: number
   /** Content laid over the sky. Pointer events pass through unless opted in. */
@@ -521,6 +568,7 @@ export default function HalftoneNebula({
   touch = "scroll",
   listenOn = "self",
   alwaysAnimate = false,
+  fps = 60,
   maxDpr = 2,
   children,
   className = "",
@@ -576,34 +624,77 @@ export default function HalftoneNebula({
       }
       return s
     }
+    const link = (vs: WebGLShader, fs: WebGLShader) => {
+      const prog = gl.createProgram()
+      if (!prog) return null
+      gl.attachShader(prog, vs)
+      gl.attachShader(prog, fs)
+      gl.linkProgram(prog)
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        console.error("halftone-nebula:", gl.getProgramInfoLog(prog))
+        gl.deleteProgram(prog)
+        return null
+      }
+      return prog
+    }
     const vs = compile(gl.VERTEX_SHADER, VERT)
     const fs = compile(gl.FRAGMENT_SHADER, FRAG)
-    const program = vs && fs ? gl.createProgram() : null
-    if (!program || !vs || !fs) {
-      setFailed(true)
-      return
-    }
-    gl.attachShader(program, vs)
-    gl.attachShader(program, fs)
-    gl.linkProgram(program)
-    gl.deleteShader(vs)
-    gl.deleteShader(fs)
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      console.error("halftone-nebula:", gl.getProgramInfoLog(program))
-      gl.deleteProgram(program)
+    const ffs = compile(gl.FRAGMENT_SHADER, FIELD_FRAG)
+    const program = vs && fs ? link(vs, fs) : null
+    const fieldProgram = vs && ffs ? link(vs, ffs) : null
+    if (vs) gl.deleteShader(vs)
+    if (fs) gl.deleteShader(fs)
+    if (ffs) gl.deleteShader(ffs)
+    if (!program || !fieldProgram) {
+      if (program) gl.deleteProgram(program)
+      if (fieldProgram) gl.deleteProgram(fieldProgram)
       setFailed(true)
       return
     }
 
-    const loc = (n: string) => gl.getUniformLocation(program, n)
-    const tuned = UNIFORMS.map(([k, kind]) => [loc(uName(k)), k, kind] as const)
-    const U = {
-      res: loc("uRes"), dpr: loc("uDpr"), time: loc("uTime"),
-      pointer: loc("uPointer"), pointerOn: loc("uPointerOn"), look: loc("uLook"),
-      sparkCount: loc("uSparkCount"), spark: loc("uSpark"), sparkB: loc("uSparkB"),
-      ripple: loc("uRipple"), planet: loc("uPlanet"),
+    const locations = (prog: WebGLProgram) => {
+      const loc = (n: string) => gl.getUniformLocation(prog, n)
+      return {
+        tuned: UNIFORMS.map(([k, kind]) => [loc(uName(k)), k, kind] as const),
+        res: loc("uRes"), dpr: loc("uDpr"), time: loc("uTime"),
+        pointer: loc("uPointer"), pointerOn: loc("uPointerOn"), look: loc("uLook"),
+        sparkCount: loc("uSparkCount"), spark: loc("uSpark"), sparkB: loc("uSparkB"), sparkD: loc("uSparkD"),
+        ripple: loc("uRipple"), planet: loc("uPlanet"), field: loc("uField"), mask: loc("uMask"),
+      }
     }
+    const MAIN = locations(program)
+    const FIELD = locations(fieldProgram)
     const vao = gl.createVertexArray()
+
+    // The low-res gas texture: one texel per pixel cell.
+    const fieldTex = gl.createTexture()
+    const maskTex = gl.createTexture()
+    const fbo = gl.createFramebuffer()
+    let fieldW = 0
+    let fieldH = 0
+    const sizeField = (w: number, h: number) => {
+      if (w === fieldW && h === fieldH) return
+      fieldW = w
+      fieldH = h
+      gl.bindTexture(gl.TEXTURE_2D, fieldTex)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      gl.bindTexture(gl.TEXTURE_2D, maskTex)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16UI, w, h, 0, gl.RED_INTEGER, gl.UNSIGNED_SHORT, null)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fieldTex, 0)
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, maskTex, 0)
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1])
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+      gl.bindTexture(gl.TEXTURE_2D, null)
+    }
 
     // ---- sizing, from the element rather than the window --------------------
     let cssW = 1
@@ -628,6 +719,7 @@ export default function HalftoneNebula({
     const flare = new Float32Array(MAX_SPARKS)
     const sparkA = new Float32Array(MAX_SPARKS * 4)
     const sparkB = new Float32Array(MAX_SPARKS * 4)
+    const sparkD = new Float32Array(MAX_SPARKS * 4)
     const ripples = new Float32Array(MAX_RIPPLES * 4)
     let rippleNext = 0
 
@@ -733,6 +825,9 @@ export default function HalftoneNebula({
 
       const minSide = Math.min(cssW, cssH)
       const n = Math.min(sparks.length, MAX_SPARKS)
+      // Mirrors shift(1.2) in the shader: sparkles sit on the nearest parallax layer.
+      const shiftX = Math.floor(lookX * p.parallax * 1.2 * 28)
+      const shiftY = Math.floor(lookY * p.parallax * 1.2 * 28)
       for (let i = 0; i < n; i++) {
         const s = sparks[i]
         const reach = s.reach * minSide
@@ -741,38 +836,86 @@ export default function HalftoneNebula({
         flare[i] += (want - flare[i]) * (reduced ? 1 : 1 - Math.exp(-dt * 6))
         sparkA.set([s.x * cssW, s.y * cssH, reach, s.born], i * 4)
         sparkB.set([s.tint, s.phase, flare[i], Math.max(s.core * minSide, 1.5)], i * 4)
+        // Per-star values the print pass needs, so no pixel recomputes them.
+        const age = t - s.born
+        if (age < 0) {
+          sparkD.set([0, 0, 0, 0], i * 4)
+        } else {
+          const e = Math.min(Math.max(age / 0.55, 0), 1)
+          const grow = e * e * (3 - 2 * e) * (1 + 0.3 * Math.exp(-age * 3) * Math.sin(age * 13))
+          const tw = 0.84 + 0.16 * Math.sin(t * p.twinkle * 1.7 + s.phase)
+          const fl = 1 + flare[i] * 0.6
+          sparkD.set([
+            s.x * cssW + shiftX,
+            s.y * cssH + shiftY,
+            reach * grow * tw * fl,
+            Math.max(s.core * minSide, 1.5) * grow * fl,
+          ], i * 4)
+        }
       }
 
-      gl.useProgram(program)
+      const upload = (L: ReturnType<typeof locations>) => {
+        for (const [l, key, kind] of L.tuned) {
+          if (!l) continue
+          const v = p[key]
+          if (kind === "c") gl.uniform3fv(l, hexToRgb(v as string))
+          else if (kind === "i" || kind === "b") gl.uniform1i(l, Number(v) | 0)
+          else gl.uniform1f(l, v as number)
+        }
+        gl.uniform2f(L.res, canvas.width, canvas.height)
+        gl.uniform1f(L.dpr, canvas.width / cssW)
+        gl.uniform1f(L.time, t)
+        gl.uniform2f(L.pointer, lampX * cssW, lampY * cssH)
+        gl.uniform1f(L.pointerOn, lampOn)
+        gl.uniform2f(L.look, lookX, lookY)
+        gl.uniform1i(L.sparkCount, n)
+        gl.uniform4fv(L.spark, sparkA)
+        gl.uniform4fv(L.sparkB, sparkB)
+        if (L.sparkD) gl.uniform4fv(L.sparkD, sparkD)
+        gl.uniform4fv(L.ripple, ripples)
+        gl.uniform4f(L.planet, p.planetX * cssW, p.planetY * cssH, p.planetRadius * minSide, p.planet ? 1 : 0)
+      }
+
       gl.bindVertexArray(vao)
+
+      // Pass 1: the gas, one fragment per pixel cell.
+      const cellPx = Math.max(p.pixel, 1)
+      sizeField(Math.ceil(cssW / cellPx) + 1, Math.ceil(cssH / cellPx) + 1)
+      gl.activeTexture(gl.TEXTURE1)
+      gl.bindTexture(gl.TEXTURE_2D, null)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, null)
+      gl.useProgram(fieldProgram)
+      upload(FIELD)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+      gl.viewport(0, 0, fieldW, fieldH)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+
+      // Pass 2: the halftone print, stars, planet and sparkles at full res.
+      gl.useProgram(program)
+      upload(MAIN)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, fieldTex)
+      gl.uniform1i(MAIN.field, 0)
+      gl.activeTexture(gl.TEXTURE1)
+      gl.bindTexture(gl.TEXTURE_2D, maskTex)
+      gl.uniform1i(MAIN.mask, 1)
       gl.bindFramebuffer(gl.FRAMEBUFFER, null)
       gl.viewport(0, 0, canvas.width, canvas.height)
-      for (const [l, key, kind] of tuned) {
-        const v = p[key]
-        if (kind === "c") gl.uniform3fv(l, hexToRgb(v as string))
-        else if (kind === "i" || kind === "b") gl.uniform1i(l, Number(v) | 0)
-        else gl.uniform1f(l, v as number)
-      }
-      gl.uniform2f(U.res, canvas.width, canvas.height)
-      gl.uniform1f(U.dpr, canvas.width / cssW)
-      gl.uniform1f(U.time, t)
-      gl.uniform2f(U.pointer, lampX * cssW, lampY * cssH)
-      gl.uniform1f(U.pointerOn, lampOn)
-      gl.uniform2f(U.look, lookX, lookY)
-      gl.uniform1i(U.sparkCount, n)
-      gl.uniform4fv(U.spark, sparkA)
-      gl.uniform4fv(U.sparkB, sparkB)
-      gl.uniform4fv(U.ripple, ripples)
-      gl.uniform4f(U.planet, p.planetX * cssW, p.planetY * cssH, p.planetRadius * minSide, p.planet ? 1 : 0)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
     }
 
     // ---- loop, paused whenever nobody can see it -----------------------------
     let raf = 0
     let visible = true
-    const frame = () => {
+    let lastFrame = 0
+    const minGap = 1000 / Math.max(fps, 1) - 2
+    const frame = (now: number) => {
       raf = 0
-      paint()
+      if (now - lastFrame >= minGap) {
+        lastFrame = now
+        paint()
+      }
       if (visible && !document.hidden) raf = requestAnimationFrame(frame)
     }
     const wake = () => {
@@ -809,9 +952,13 @@ export default function HalftoneNebula({
       canvas.removeEventListener("webglcontextlost", onLost)
       canvas.removeEventListener("webglcontextrestored", onRestored)
       gl.deleteVertexArray(vao)
+      gl.deleteFramebuffer(fbo)
+      gl.deleteTexture(fieldTex)
+      gl.deleteTexture(maskTex)
       gl.deleteProgram(program)
+      gl.deleteProgram(fieldProgram)
     }
-  }, [interactive, reduced, generation, maxDpr, listenOn])
+  }, [interactive, reduced, generation, maxDpr, listenOn, fps])
 
   return (
     <section
