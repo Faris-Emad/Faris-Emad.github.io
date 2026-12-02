@@ -498,6 +498,14 @@ export type HalftoneNebulaProps = {
   interactive?: boolean
   /** "scroll" keeps page scrolling on touch; "draw" takes the gesture. */
   touch?: "scroll" | "draw"
+  /**
+   * Where pointer input is read from. "window" lets the sky react to the
+   * pointer anywhere on the page, for use as a fixed full-page backdrop that
+   * sits underneath other content.
+   */
+  listenOn?: "self" | "window"
+  /** Keep animating even when the OS asks for reduced motion. */
+  alwaysAnimate?: boolean
   /** Device-pixel-ratio cap. The shader is per-pixel, so 2 is plenty. */
   maxDpr?: number
   /** Content laid over the sky. Pointer events pass through unless opted in. */
@@ -511,6 +519,8 @@ export default function HalftoneNebula({
   params,
   interactive = true,
   touch = "scroll",
+  listenOn = "self",
+  alwaysAnimate = false,
   maxDpr = 2,
   children,
   className = "",
@@ -523,11 +533,11 @@ export default function HalftoneNebula({
 
   React.useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)")
-    const sync = () => setReduced(mq.matches)
+    const sync = () => setReduced(!alwaysAnimate && mq.matches)
     sync()
     mq.addEventListener("change", sync)
     return () => mq.removeEventListener("change", sync)
-  }, [])
+  }, [alwaysAnimate])
 
   // Defaults < preset < explicit params.
   const P = React.useMemo<NebulaParams>(
@@ -679,10 +689,12 @@ export default function HalftoneNebula({
       if (reduced) paint()
     }
 
-    root.addEventListener("pointermove", onMove)
-    root.addEventListener("pointerdown", onDown)
-    root.addEventListener("pointerleave", onLeave)
-    root.addEventListener("pointercancel", onLeave)
+    const target: Window | HTMLElement = listenOn === "window" ? window : root
+    const leaveTarget: HTMLElement = listenOn === "window" ? document.documentElement : root
+    target.addEventListener("pointermove", onMove as EventListener)
+    target.addEventListener("pointerdown", onDown as EventListener)
+    leaveTarget.addEventListener("pointerleave", onLeave)
+    target.addEventListener("pointercancel", onLeave)
 
     const onLost = (e: Event) => {
       e.preventDefault()
@@ -790,16 +802,16 @@ export default function HalftoneNebula({
       observer.disconnect()
       io.disconnect()
       document.removeEventListener("visibilitychange", wake)
-      root.removeEventListener("pointermove", onMove)
-      root.removeEventListener("pointerdown", onDown)
-      root.removeEventListener("pointerleave", onLeave)
-      root.removeEventListener("pointercancel", onLeave)
+      target.removeEventListener("pointermove", onMove as EventListener)
+      target.removeEventListener("pointerdown", onDown as EventListener)
+      leaveTarget.removeEventListener("pointerleave", onLeave)
+      target.removeEventListener("pointercancel", onLeave)
       canvas.removeEventListener("webglcontextlost", onLost)
       canvas.removeEventListener("webglcontextrestored", onRestored)
       gl.deleteVertexArray(vao)
       gl.deleteProgram(program)
     }
-  }, [interactive, reduced, generation, maxDpr])
+  }, [interactive, reduced, generation, maxDpr, listenOn])
 
   return (
     <section

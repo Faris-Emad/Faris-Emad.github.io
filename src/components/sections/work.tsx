@@ -4,7 +4,7 @@ import { projects, site } from "@/lib/site"
 
 export function Work() {
   return (
-    <section aria-labelledby="work-title" id="work" className="px-4 py-24 sm:px-10 sm:py-36">
+    <section aria-labelledby="work-title" id="work" className="bg-void/80 px-4 py-24 sm:px-10 sm:py-36">
       <div className="mx-auto max-w-6xl">
         <SectionHeader id="work-title" index="03" label="Work" title="Things I've built." />
 
@@ -12,7 +12,7 @@ export function Work() {
           {projects.map((p) => (
             <article
               key={p.name}
-              className="reveal group relative flex flex-col justify-between overflow-hidden border border-line bg-night p-6 transition-colors hover:border-hot/60 sm:p-9"
+              className="reveal group relative flex flex-col justify-between overflow-hidden border border-line bg-night/90 p-6 transition-colors hover:border-hot/60 sm:p-9"
             >
               <div
                 aria-hidden="true"
@@ -52,7 +52,7 @@ export function Work() {
             href={site.github}
             target="_blank"
             rel="noreferrer"
-            className="reveal group flex min-h-64 flex-col justify-between border border-dashed border-line p-6 transition-colors hover:border-hot sm:p-9"
+            className="reveal group flex min-h-64 flex-col justify-between border border-dashed border-line bg-void/70 p-6 transition-colors hover:border-hot sm:p-9"
           >
             <p className="font-mono text-[11px] tracking-[0.3em] text-ink-faint uppercase">
               Next up

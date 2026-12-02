@@ -6,7 +6,7 @@ export function Stack() {
     <section
       aria-labelledby="stack-title"
       id="stack"
-      className="relative overflow-hidden border-y border-line bg-night px-4 py-24 sm:px-10 sm:py-36"
+      className="relative overflow-hidden border-y border-line bg-night/85 px-4 py-24 sm:px-10 sm:py-36"
     >
       <div aria-hidden="true" className="halftone halftone-fade absolute inset-x-0 top-0 h-64 opacity-60" />
       <div className="relative mx-auto max-w-6xl">
@@ -25,7 +25,7 @@ export function Stack() {
                 {row.items.map((item) => (
                   <span
                     key={item}
-                    className="border border-line bg-void px-3.5 py-2 text-[15px] text-ink transition-colors hover:border-hot hover:text-hot"
+                    className="border border-line bg-void/90 px-3.5 py-2 text-[15px] text-ink transition-colors hover:border-hot hover:text-hot"
                   >
                     {item}
                   </span>

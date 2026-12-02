@@ -17,7 +17,7 @@ const principles = [
 
 export function About() {
   return (
-    <section aria-labelledby="about-title" id="about" className="px-4 py-24 sm:px-10 sm:py-36">
+    <section aria-labelledby="about-title" id="about" className="bg-void/80 px-4 py-24 sm:px-10 sm:py-36">
       <div className="mx-auto max-w-6xl">
         <SectionHeader
           id="about-title"
