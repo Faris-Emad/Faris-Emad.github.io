@@ -20,7 +20,7 @@ export function Contact() {
     <section
       aria-labelledby="contact-title"
       id="contact"
-      className="relative overflow-hidden border-t border-line px-4 py-24 sm:px-10 sm:py-36"
+      className="relative overflow-hidden border-t border-line bg-void/80 px-4 py-24 sm:px-10 sm:py-36"
     >
       <div
         aria-hidden="true"

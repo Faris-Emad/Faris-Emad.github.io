@@ -1,18 +1,15 @@
 import { ArrowDown, ArrowUpRight } from "lucide-react"
-import HalftoneNebula, { type NebulaParams } from "@/components/ui/halftone-nebula"
 import { PixelStar } from "@/components/pixel-star"
 import { nav, site } from "@/lib/site"
 
-// Planet tucked into the upper right, clear of the name in the lower left.
-const SKY: Partial<NebulaParams> = { planetX: 0.8, planetY: 0.74, bandOffset: 0.3 }
-
 export function Hero() {
   return (
-    <HalftoneNebula params={SKY} height="100svh" className="min-h-[600px]">
+    // The sky itself is the fixed page backdrop in App; this is just the type.
+    <section aria-label="Intro" className="relative h-svh min-h-[600px] w-full overflow-hidden">
       {/* Legibility wash behind the type; the sky stays untouched up top. */}
       <div
         aria-hidden="true"
-        className="absolute inset-x-0 bottom-0 h-3/4 bg-gradient-to-t from-void via-void/70 to-transparent"
+        className="absolute inset-x-0 bottom-0 h-3/4 bg-gradient-to-t from-void/80 via-void/50 to-transparent"
       />
 
       <div className="relative flex h-full flex-col justify-between px-4 py-5 sm:px-10 sm:py-8">
@@ -87,6 +84,6 @@ export function Hero() {
           </p>
         </div>
       </div>
-    </HalftoneNebula>
+    </section>
   )
 }
